@@ -62,7 +62,7 @@
 - name: Skip sites with no updates to install
   meta: end_host
   when: not((extensions.stdout is defined and extensions.stdout|from_json|count > 0 ) or (version_xml is defined and version_xml.matches[0].version_no != civi_ver.content))
-  tags: upgrade-extensions, upgrade-civi-core, upgrade-civi-patches, upgrade-extensions-list
+  tags: upgrade-extensions, upgrade-civi-core, upgrade-extensions-list
 
 - name: Ensure file owner/perms are correct
   file:
@@ -114,7 +114,7 @@
     state: absent
   become: yes
   become_user: "{{ run_as_user }}"
-  when: cms != 'Drupal8' and version_xml.matches[0].version_no != civi_ver.content
+  when: cms != 'Standalone' and cms != 'Drupal8' and version_xml.matches[0].version_no != civi_ver.content
   tags: upgrade-civi-core
 
 - name: Unarchive the files into civiroot (.tar.gz)
@@ -143,9 +143,25 @@
 #      basedir: "{{ civiroot }}"
 #      strip: 1
 #    become: yes
+  - name: PR 36802 - SqlCache race conditions
+    patch:
+      src: "{{role_path}}/files/36802.diff"
+      backup: false
+      basedir: "{{ civiroot }}"
+      strip: 1
+    become: yes
+
   - name: PR 36626 - radio button afform styles
     patch:
       src: "{{role_path}}/files/36626.diff"
+      backup: false
+      basedir: "{{ civiroot }}"
+      strip: 1
+    become: yes
+
+  - name: PR 37447 - required "extra" FormBuilder fields prevent submission
+    patch:
+      src: "{{role_path}}/files/37447.diff"
       backup: false
       basedir: "{{ civiroot }}"
       strip: 1
@@ -159,6 +175,14 @@
       strip: 1
     become: yes
 
+  - name: PR 36931 - SearchKit join event (in Civi 6.20)
+    patch:
+      src: "{{role_path}}/files/36931.diff"
+      backup: false
+      basedir: "{{ civiroot }}"
+      strip: 1
+    become: yes
+
   - name: ext_repo_download setting
     patch:
       src: "{{role_path}}/files/ext_repo_download.diff"
@@ -166,7 +190,7 @@
       basedir: "{{ civiroot }}"
       strip: 1
     become: yes
-
+  
   - name: Patch VERP for Delta
     patch:
       src: "{{role_path}}/files/verp.diff"
@@ -184,7 +208,7 @@
       strip: 1
     become: yes
     when: cms == "Drupal"
-  when: cms != "Drupal8"
+  when: cms != "Drupal8" and cms != "Standalone"
   tags: upgrade-civi-core, upgrade-civi-patches
 
 - block:
@@ -204,15 +228,25 @@
       src: composer.json.j2
       dest: "{{ gitroot }}/composer.json"
 
+  - name: Set Composer packages (D8+)
+    set_fact:
+      composer_reqs: "--with-all-dependencies civicrm/civicrm-core:'{{ civi_ver.content }}' civicrm/civicrm-packages:'{{ civi_ver.content }}' civicrm/civicrm-drupal-8:'{{ civi_ver.content }}'"
+    when: cms == "Drupal8"
+
+  - name: Set Composer packages (Standalone)
+    set_fact:
+      composer_reqs: "--with-all-dependencies civicrm/civicrm-core:'{{ civi_ver.content }}' civicrm/civicrm-packages:'{{ civi_ver.content }}'"
+    when: cms == "Standalone"
+
   - name: Update Civi via Composer
     composer:
       command: require
-      arguments: "--with-all-dependencies civicrm/civicrm-core:'{{ civi_ver.content }}' civicrm/civicrm-packages:'{{ civi_ver.content }}' civicrm/civicrm-drupal-8:'{{ civi_ver.content }}'"
+      arguments: "{{ composer_reqs }}"
       working_dir: "{{ gitroot }}"
     when: civicrm == 'Yes' # and installed_version != civi_ver.content
     become: yes
     become_user: "{{ run_as_user }}"
-  when: cms == "Drupal8"
+  when: cms == "Drupal8" or cms == 'Standalone'
   tags: upgrade-civi-core, upgrade-civi-patches
 
 - name: git add Civi + patches

@@ -1,0 +1,15 @@
+diff --git a/ext/search_kit/Civi/Search/Admin.php b/ext/search_kit/Civi/Search/Admin.php
+index 42feaa111def..cdd021b1e86d 100644
+--- a/ext/search_kit/Civi/Search/Admin.php
++++ b/ext/search_kit/Civi/Search/Admin.php
+@@ -474,6 +474,10 @@ public static function getJoins(array $allowedEntities):array {
+       $joins += [$contactType => []];
+       $joins[$contactType] = array_merge($joins[$contactType], $joins['Contact']);
+     }
++
++    \Civi::dispatcher()->dispatch('civi.searchkit.joins', \Civi\Core\Event\GenericHookEvent::create([
++      'joins' => &$joins,
++    ]));
+     return $joins;
+   }
+ 
