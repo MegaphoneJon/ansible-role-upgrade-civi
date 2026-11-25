@@ -1,0 +1,311 @@
+diff --git a/ext/afform/core/Civi/Api4/Action/Afform/Submit.php b/ext/afform/core/Civi/Api4/Action/Afform/Submit.php
+index aa78f2cd90..c4d7c48564 100644
+--- a/ext/afform/core/Civi/Api4/Action/Afform/Submit.php
++++ b/ext/afform/core/Civi/Api4/Action/Afform/Submit.php
+@@ -140,19 +140,25 @@ class Submit extends AbstractProcessor {
+   public static function validateFieldInput(AfformValidateEvent $event): void {
+     foreach ($event->getFormDataModel()->getEntities() as $afEntityName => $afEntity) {
+       $entityValues = $event->getSubmittedValues()[$afEntityName] ?? [];
+-      foreach ($entityValues as $values) {
++      foreach ($entityValues as $entityIndex => $values) {
++        $repeatContext = ['entity' => $afEntityName, 'index' => $entityIndex];
+         foreach ($afEntity['fields'] as $fieldName => $attributes) {
+           $fieldDefn = $event->getEntityFieldDefn($afEntityName, $fieldName);
+-          $error = self::getFieldInputError($event, $fieldName, $fieldDefn, $attributes, $values['fields'][$fieldName] ?? NULL);
++          $error = self::getFieldInputError($event, $fieldName, $fieldDefn, $attributes, $values['fields'][$fieldName] ?? NULL, $repeatContext);
+           if ($error) {
+             $event->addError($error);
+           }
+         }
+         foreach ($afEntity['joins'] ?? [] as $joinEntity => $join) {
+           foreach ($values['joins'][$joinEntity] ?? [] as $joinIndex => $joinValues) {
++            $joinRepeatContext = $repeatContext;
++            // Non-repeating joins are referenced by their own block index, so only repeating joins are localized
++            if (isset($join['af-repeat'])) {
++              $joinRepeatContext += ['join' => $joinEntity, 'joinIndex' => $joinIndex];
++            }
+             foreach ($join['fields'] ?? [] as $fieldName => $attributes) {
+               $fieldDefn = $event->getEntityFieldDefn($afEntityName, $fieldName, $joinEntity);
+-              $error = self::getFieldInputError($event, $fieldName, $fieldDefn, $attributes, $joinValues[$fieldName] ?? NULL);
++              $error = self::getFieldInputError($event, $fieldName, $fieldDefn, $attributes, $joinValues[$fieldName] ?? NULL, $joinRepeatContext);
+               if ($error) {
+                 $event->addError($error);
+               }
+@@ -165,11 +171,17 @@ class Submit extends AbstractProcessor {
+ 
+   /**
+    * PHP interpretation of the "af-if" directive to determine conditional status.
++   *
++   * @param array $conditional
++   * @param array $allEntityValues
++   * @param array $repeatContext
++   *   The record being evaluated, so references to the first record of a repeating
++   *   entity/join resolve to this one instead. Keys: entity, index, join, joinIndex.
+    * @return bool - Is this conditional true or not.
+    */
+-  public static function checkAfformConditional(array $conditional, array $allEntityValues) : bool {
++  public static function checkAfformConditional(array $conditional, array $allEntityValues, array $repeatContext = []) : bool {
+     foreach ($conditional as $clause) {
+-      $clauseResult = self::checkAfformConditionalClause($clause, $allEntityValues);
++      $clauseResult = self::checkAfformConditionalClause($clause, $allEntityValues, $repeatContext);
+       if (!$clauseResult) {
+         return FALSE;
+       }
+@@ -177,17 +189,17 @@ class Submit extends AbstractProcessor {
+     return TRUE;
+   }
+ 
+-  private static function checkAfformConditionalClause(array $clause, array $allEntityValues) {
++  private static function checkAfformConditionalClause(array $clause, array $allEntityValues, array $repeatContext) {
+     if ($clause[0] == 'OR') {
+       // recurse here.
+       $orResult = FALSE;
+       foreach ($clause[1] as $subClause) {
+-        $orResult = $orResult || self::checkAfformConditionalClause($subClause, $allEntityValues);
++        $orResult = $orResult || self::checkAfformConditionalClause($subClause, $allEntityValues, $repeatContext);
+       }
+       return $orResult;
+     }
+     else {
+-      $submittedValue = self::getValueFromEntity($clause[0], $allEntityValues);
++      $submittedValue = self::getValueFromEntity(self::localizeFieldPath($clause[0], $repeatContext), $allEntityValues);
+       // `==` is deprecated in favor of `=`
+       $op = $clause[1] === '==' ? '=' : $clause[1];
+       $expected = isset($clause[2]) ? \CRM_Utils_JS::decode($clause[2]) : NULL;
+@@ -195,6 +207,23 @@ class Submit extends AbstractProcessor {
+     }
+   }
+ 
++  /**
++   * Conditionals reference fields by the first record, e.g. "Individual1[0][fields][first_name]"
++   * or "Individual1[0][joins][Email][0][email]". Point those references at the record being evaluated.
++   * @see afRepeatItem.localizeFieldPath() for the js equivalent.
++   */
++  private static function localizeFieldPath(string $path, array $repeatContext): string {
++    $bracketed = fn(string $key) => '\\[[\'"]?' . $key . '[\'"]?\\]';
++    if (isset($repeatContext['join'])) {
++      $joinPrefix = preg_quote($repeatContext['entity'], '/') . '\\[[^\\]]+\\]' . $bracketed('joins') . $bracketed(preg_quote($repeatContext['join'], '/'));
++      $path = preg_replace('/^(' . $joinPrefix . ')' . $bracketed('0') . '/', '${1}[' . $repeatContext['joinIndex'] . ']', $path);
++    }
++    if (isset($repeatContext['entity'])) {
++      $path = preg_replace('/^(' . preg_quote($repeatContext['entity'], '/') . ')' . $bracketed('0') . '/', '${1}[' . $repeatContext['index'] . ']', $path);
++    }
++    return $path;
++  }
++
+   /**
+    * Given a value like "Individual1[0][fields][Volunteer_Info.Residency_History]", searches a multi-dimensional array for the corresponding value if it exists.
+    */
+@@ -251,12 +280,12 @@ class Submit extends AbstractProcessor {
+   /**
+    * If a required field is missing a value or exceeds the maxlength, return an error message
+    */
+-  private static function getFieldInputError(AfformValidateEvent $event, string $fieldName, array $fieldDefn, array $attributes, $value) {
++  private static function getFieldInputError(AfformValidateEvent $event, string $fieldName, array $fieldDefn, array $attributes, $value, array $repeatContext = []) {
+     // Check if element is disabled
+     $isDisabled = FALSE;
+     $disabledConditionals = $attributes['af-disabled'] ?? [];
+     foreach ($disabledConditionals as $conditional) {
+-      if (self::checkAfformConditional($conditional, $event->getSubmittedValues())) {
++      if (self::checkAfformConditional($conditional, $event->getSubmittedValues(), $repeatContext)) {
+         $isDisabled = TRUE;
+         break;
+       }
+@@ -265,7 +294,7 @@ class Submit extends AbstractProcessor {
+       return NULL;
+     }
+ 
+-    return self::getRequiredFieldError($event, $fieldName, $fieldDefn, $attributes, $value) ??
++    return self::getRequiredFieldError($event, $fieldName, $fieldDefn, $attributes, $value, $repeatContext) ??
+       self::getMaxlengthError($fieldName, $fieldDefn, $value) ??
+       self::getMinlengthError($fieldName, $fieldDefn, $value) ??
+       self::getMinMaxError($fieldName, $fieldDefn, $value);
+@@ -274,7 +303,7 @@ class Submit extends AbstractProcessor {
+   /**
+    * If a required field is missing a value, return an error message
+    */
+-  private static function getRequiredFieldError(AfformValidateEvent $event, string $fieldName, array $fieldDefn, array $attributes, $value) {
++  private static function getRequiredFieldError(AfformValidateEvent $event, string $fieldName, array $fieldDefn, array $attributes, $value, array $repeatContext) {
+     // If we have a value, skip
+     if ($value || is_numeric($value) || is_bool($value)) {
+       return NULL;
+@@ -292,7 +321,7 @@ class Submit extends AbstractProcessor {
+     if (!$isRequired && !empty($attributes['af-required'])) {
+       $isRequired = TRUE;
+       foreach ($attributes['af-required'] as $conditional) {
+-        if (!self::checkAfformConditional($conditional, $event->getSubmittedValues())) {
++        if (!self::checkAfformConditional($conditional, $event->getSubmittedValues(), $repeatContext)) {
+           $isRequired = FALSE;
+           break;
+         }
+@@ -307,7 +336,7 @@ class Submit extends AbstractProcessor {
+     $isVisible = TRUE;
+     $conditionals = $attributes['af-if'] ?? [];
+     foreach ($conditionals as $conditional) {
+-      $isVisible = self::checkAfformConditional($conditional, $event->getSubmittedValues());
++      $isVisible = self::checkAfformConditional($conditional, $event->getSubmittedValues(), $repeatContext);
+       if (!$isVisible) {
+         break;
+       }
+@@ -524,13 +553,14 @@ class Submit extends AbstractProcessor {
+       if (empty($record['fields'])) {
+         continue;
+       }
++      $repeatContext = ['entity' => $afEntityName, 'index' => $index];
+       // Check main entity fields
+       foreach ($afEntity['fields'] as $fieldName => $attributes) {
+         if (isset($record['fields'][$fieldName])) {
+           $isDisabled = FALSE;
+           $disabledConditionals = $attributes['af-disabled'] ?? [];
+           foreach ($disabledConditionals as $conditional) {
+-            if (self::checkAfformConditional($conditional, $event->getSubmittedValues())) {
++            if (self::checkAfformConditional($conditional, $event->getSubmittedValues(), $repeatContext)) {
+               $isDisabled = TRUE;
+               break;
+             }
+@@ -545,12 +575,16 @@ class Submit extends AbstractProcessor {
+       foreach ($afEntity['joins'] ?? [] as $joinEntity => $join) {
+         if (!empty($record['joins'][$joinEntity])) {
+           foreach ($record['joins'][$joinEntity] as $joinIndex => &$joinValues) {
++            $joinRepeatContext = $repeatContext;
++            if (isset($join['af-repeat'])) {
++              $joinRepeatContext += ['join' => $joinEntity, 'joinIndex' => $joinIndex];
++            }
+             foreach ($join['fields'] ?? [] as $fieldName => $attributes) {
+               if (isset($joinValues[$fieldName])) {
+                 $isDisabled = FALSE;
+                 $disabledConditionals = $attributes['af-disabled'] ?? [];
+                 foreach ($disabledConditionals as $conditional) {
+-                  if (self::checkAfformConditional($conditional, $event->getSubmittedValues())) {
++                  if (self::checkAfformConditional($conditional, $event->getSubmittedValues(), $joinRepeatContext)) {
+                     $isDisabled = TRUE;
+                     break;
+                   }
+diff --git a/ext/afform/core/ang/af/afField.component.js b/ext/afform/core/ang/af/afField.component.js
+index 5686ea233f..2bb943babb 100644
+--- a/ext/afform/core/ang/af/afField.component.js
++++ b/ext/afform/core/ang/af/afField.component.js
+@@ -136,7 +136,7 @@
+         if (afRequiredAttr) {
+           $scope.$watch(() => {
+             const conditions = $scope.$eval(afRequiredAttr);
+-            return ctrl.afForm.checkConditions(conditions);
++            return ctrl.afForm.checkConditions(conditions, 'AND', ctrl.afRepeatItem);
+           }, (value) => {
+             ctrl.defn.required = value;
+           });
+@@ -147,7 +147,7 @@
+         if (afDisabledAttr) {
+           $scope.$watch(() => {
+             const conditions = $scope.$eval(afDisabledAttr);
+-            return ctrl.afForm.checkConditions(conditions);
++            return ctrl.afForm.checkConditions(conditions, 'AND', ctrl.afRepeatItem);
+           }, (value) => {
+             ctrl.defn.disabled = value;
+           });
+@@ -526,7 +526,7 @@
+         return fieldOptions.filter((opt) => {
+           if (!opt.if || !opt.if.length) return true;
+           try {
+-            return this.afForm.checkConditions(opt.if);
++            return this.afForm.checkConditions(opt.if, 'AND', this.afRepeatItem);
+           } catch (e) {
+             // Permissive: misconfigured rule => visible. Server-side checks
+             // are still authoritative.
+diff --git a/ext/afform/core/ang/af/afForm.component.js b/ext/afform/core/ang/af/afForm.component.js
+index 5673397607..924f90fb47 100644
+--- a/ext/afform/core/ang/af/afForm.component.js
++++ b/ext/afform/core/ang/af/afForm.component.js
+@@ -235,7 +235,13 @@
+       }
+ 
+       // Handle the logic for conditional fields
+-      this.checkConditions = function(conditions, op) {
++      /**
++       * @param {Array} conditions
++       * @param {string} [op] - AND, OR, NOT
++       * @param {Object} [repeatItem] - afRepeatItem controller; field references are resolved against its record
++       * @returns {boolean}
++       */
++      this.checkConditions = function(conditions, op, repeatItem) {
+         op = op || 'AND';
+         // OR and AND have the opposite behavior so the logic is inverted
+         // NOT works identically to OR but gets flipped at the end
+@@ -244,7 +250,7 @@
+         (conditions || []).forEach((clause) => {
+           // Recurse into nested group
+           if (Array.isArray(clause[1])) {
+-            if (ctrl.checkConditions(clause[1], clause[0]) === flip) {
++            if (ctrl.checkConditions(clause[1], clause[0], repeatItem) === flip) {
+               ret = flip;
+             }
+           } else {
+@@ -253,7 +259,9 @@
+             if (typeof clause[0] === 'string' && clause[0].charAt(0) !== '"') {
+               clause[0] = clause[0].replace(/\[([^'"])/g, "['$1").replace(/([^'"])]/g, "$1']");
+             }
+-            let parser1 = $parse(clause[0]);
++            // Conditions may be shared by every repeat item, so don't write the localized path back to them
++            const fieldPath = repeatItem && typeof clause[0] === 'string' ? repeatItem.localizeFieldPath(clause[0]) : clause[0];
++            let parser1 = $parse(fieldPath);
+             let parser2 = $parse(clause[2]);
+             let result = compareConditions(parser1(data), clause[1], parser2(data));
+             if (result === flip) {
+diff --git a/ext/afform/core/ang/af/afIf.directive.js b/ext/afform/core/ang/af/afIf.directive.js
+index c54396e657..4d973dad68 100644
+--- a/ext/afform/core/ang/af/afIf.directive.js
++++ b/ext/afform/core/ang/af/afIf.directive.js
+@@ -7,14 +7,14 @@
+       priority: 601,
+       terminal: true,
+       restrict: 'A',
+-      require: ['^^afForm'],
++      require: ['^^afForm', '?^^afRepeatItem'],
+       $$tlb: true,
+       link: function($scope, $element, $attr, ctrl, $transclude) {
+         let block, childScope, previousElements;
+ 
+         function watcher() {
+           const conditions = $parse($attr.afIf)();
+-          return ctrl[0].checkConditions(conditions);
++          return ctrl[0].checkConditions(conditions, 'AND', ctrl[1]);
+         }
+ 
+         $scope.$watch(watcher, function(value) {
+diff --git a/ext/afform/core/ang/af/afRepeat.directive.js b/ext/afform/core/ang/af/afRepeat.directive.js
+index 84b3e2e6a6..50a301af37 100644
+--- a/ext/afform/core/ang/af/afRepeat.directive.js
++++ b/ext/afform/core/ang/af/afRepeat.directive.js
+@@ -108,7 +108,32 @@
+           this.getEntityType = function() {
+             return this.afRepeat.getEntityController().getEntityType();
+           };
++
++          // Conditionals reference fields by the first record, e.g. "Individual1[0][fields][first_name]"
++          // or "Individual1[0][joins][Email][0][email]". Point those references at this item's own record.
++          this.localizeFieldPath = (path) => {
++            const entityController = this.afRepeat.getEntityController();
++            if (this.afRepeat.getRepeatType() === 'join') {
++              const joinPrefix = escapeRegExp(entityController.afFieldset.getName()) + '\\[[^\\]]+\\]' +
++                bracketed('joins') + bracketed(escapeRegExp(entityController.entity));
++              path = path.replace(new RegExp('^(' + joinPrefix + ')' + bracketed('0')), `$1[${this.repeatIndex}]`);
++            }
++            else {
++              const entityName = escapeRegExp(entityController.getName());
++              path = path.replace(new RegExp('^(' + entityName + ')' + bracketed('0')), `$1[${this.repeatIndex}]`);
++            }
++            return this.outerRepeatItem ? this.outerRepeatItem.localizeFieldPath(path) : path;
++          };
+         }
+       };
+     });
++
++  function escapeRegExp(str) {
++    return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
++  }
++
++  // Regex fragment matching an array key with optional quotes, e.g. [0] or ['0']
++  function bracketed(key) {
++    return `\\[['"]?${key}['"]?\\]`;
++  }
+ })(angular, CRM.$);

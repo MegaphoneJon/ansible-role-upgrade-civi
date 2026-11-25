@@ -54,11 +54,6 @@
     forced_ext_upgrades: []
   tags: upgrade-extensions
 
-- debug:
-    var: extensions.stdout
-  when: extensions.stdout is defined and extensions.stdout != "null"
-  tags: upgrade-extensions-list, upgrade-extensions
-
 - name: Skip sites with no updates to install
   meta: end_host
   when: not((extensions.stdout is defined and extensions.stdout|from_json|count > 0 ) or (version_xml is defined and version_xml.matches[0].version_no != civi_ver.content))
@@ -143,14 +138,6 @@
 #      basedir: "{{ civiroot }}"
 #      strip: 1
 #    become: yes
-  - name: PR 36802 - SqlCache race conditions
-    patch:
-      src: "{{role_path}}/files/36802.diff"
-      backup: false
-      basedir: "{{ civiroot }}"
-      strip: 1
-    become: yes
-
   - name: PR 36626 - radio button afform styles
     patch:
       src: "{{role_path}}/files/36626.diff"
@@ -159,9 +146,9 @@
       strip: 1
     become: yes
 
-  - name: PR 37447 - required "extra" FormBuilder fields prevent submission
+  - name: PR 38270 - don't send receipt when they're disabled for PayPal
     patch:
-      src: "{{role_path}}/files/37447.diff"
+      src: "{{role_path}}/files/38270.diff"
       backup: false
       basedir: "{{ civiroot }}"
       strip: 1

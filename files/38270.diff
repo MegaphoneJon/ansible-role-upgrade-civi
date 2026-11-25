@@ -1,0 +1,40 @@
+diff --git a/CRM/Contribute/BAO/Contribution.php b/CRM/Contribute/BAO/Contribution.php
+index e534e7e820..12fd5da20d 100644
+--- a/CRM/Contribute/BAO/Contribution.php
++++ b/CRM/Contribute/BAO/Contribution.php
+@@ -1191,8 +1191,10 @@ class CRM_Contribute_BAO_Contribution extends CRM_Contribute_DAO_Contribution im
+    *
+    * @return bool
+    * @throws \CRM_Core_Exception
++   *
++   * @internal
+    */
+-  protected static function isEmailReceipt(?bool $isEmailReceipt, int $contributionID, $recurringContributionID): bool {
++  public static function isEmailReceipt(?bool $isEmailReceipt, int $contributionID, $recurringContributionID): bool {
+     if (isset($isEmailReceipt)) {
+       return $isEmailReceipt;
+     }
+diff --git a/CRM/Core/Payment/PayPalIPN.php b/CRM/Core/Payment/PayPalIPN.php
+index e39ec13835..abb71776a0 100644
+--- a/CRM/Core/Payment/PayPalIPN.php
++++ b/CRM/Core/Payment/PayPalIPN.php
+@@ -259,6 +259,7 @@ class CRM_Core_Payment_PayPalIPN {
+     }
+ 
+     Payment::create(FALSE)
++      ->setNotificationForCompleteOrder(CRM_Contribute_BAO_Contribution::isEmailReceipt(NULL, (int) $contribution->id, NULL))
+       ->addValue('contribution_id', $contribution->id)
+       ->addValue('total_amount', $input['total_amount'])
+       ->addValue('payment_processor_id', $input['payment_processor_id'])
+diff --git a/CRM/Core/Payment/PayPalProIPN.php b/CRM/Core/Payment/PayPalProIPN.php
+index 32d2d53da7..6cddb3120a 100644
+--- a/CRM/Core/Payment/PayPalProIPN.php
++++ b/CRM/Core/Payment/PayPalProIPN.php
+@@ -404,6 +404,7 @@ class CRM_Core_Payment_PayPalProIPN {
+     }
+ 
+     Payment::create(FALSE)
++      ->setNotificationForCompleteOrder(CRM_Contribute_BAO_Contribution::isEmailReceipt(NULL, $this->getContributionID(), NULL))
+       ->addValue('contribution_id', $this->getContributionID())
+       ->addValue('total_amount', $input['total_amount'])
+       ->addValue('payment_processor_id', $input['payment_processor_id'])
