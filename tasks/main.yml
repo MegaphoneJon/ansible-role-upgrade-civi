@@ -59,6 +59,14 @@
   when: not((extensions.stdout is defined and extensions.stdout|from_json|count > 0 ) or (version_xml is defined and version_xml.matches[0].version_no != civi_ver.content))
   tags: upgrade-extensions, upgrade-civi-core, upgrade-extensions-list
 
+# Files changed after this are the ones this role writes; see "Let Apache
+# read new static files" at the end.
+- name: Mark the time before upgrading
+  ansible.builtin.tempfile:
+    suffix: .upgrade-civi-marker
+  register: _up_marker
+  tags: always
+
 - name: Ensure file owner/perms are correct
   file:
     path: "{{ webroot }}"
@@ -352,3 +360,24 @@
   changed_when: FALSE
   when: starting_commit.stdout is defined
   tags: upgrade-extensions
+
+# New static files (CSS, JS, images) from the upgrade don't get Apache's read
+# ACL from their directory, so grant it here rather than rerunning all of
+# site-permissions.
+- name: Let Apache read new static files
+  ansible.builtin.include_role:
+    name: site-permissions
+    tasks_from: new-static-files.yml
+    apply:
+      tags: always
+  vars:
+    site_permissions_since: "{{ _up_marker.path }}"
+  when: _up_marker.path is defined
+  tags: always
+
+- name: Remove the time marker
+  ansible.builtin.file:
+    path: "{{ _up_marker.path }}"
+    state: absent
+  when: _up_marker.path is defined
+  tags: always
