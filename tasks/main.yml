@@ -9,11 +9,11 @@
   become: no
   tags: upgrade-civi-core, upgrade-civi-patches
 
-#- name: Fake an older version of CiviCRM
-#  set_fact:
-#    civi_ver:
-#      content: "6.16.5"
-#  tags: upgrade-civi-core
+- name: Fake an older version of CiviCRM
+  set_fact:
+    civi_ver:
+      content: "6.20.4"
+  tags: upgrade-civi-core
 
 # https://download.civicrm.org/latest has stable version names, but I want to know whether I already have the same version already, so I do this version-specific approach.
 - name: Download stable versions of Civi
@@ -154,6 +154,14 @@
       strip: 1
     become: yes
 
+  - name: PR 38532 - FormBuilder relationship update considers case_id
+    patch:
+      src: "{{role_path}}/files/38532.diff"
+      backup: false
+      basedir: "{{ civiroot }}"
+      strip: 1
+    become: yes
+
   - name: PR 36575 - detect membership ID correctly on contribution recur cancel
     patch:
       src: "{{role_path}}/files/36575.diff"
@@ -228,7 +236,8 @@
   - name: Update Civi via Composer
     composer:
       command: require
-      arguments: "{{ composer_reqs }}"
+      arguments: "--no-blocking {{ composer_reqs }}"
+      #arguments: "{{ composer_reqs }}"
       working_dir: "{{ gitroot }}"
     when: civicrm == 'Yes' # and installed_version != civi_ver.content
     become: yes
