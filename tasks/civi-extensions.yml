@@ -4,7 +4,7 @@
   args:
     chdir: "{{ webroot }}"
   become: yes
-  become_user: "{{ run_as_user }}"
+  become_user: "{{ deploy_user }}"
 
 - name: Apply CiviRules patches
   patch:
@@ -14,6 +14,7 @@
     strip: 1
   become: yes
   when: item.key == "civirules"
+  become_user: "{{ deploy_user }}"
 
 - name: git add the plugin
   command: git add -v -A
@@ -21,7 +22,7 @@
     chdir: "{{ webroot }}"
   register: add_result
   become: yes
-  become_user: "{{ run_as_user }}"
+  become_user: "{{ deploy_user }}"
   changed_when: add_result.stdout != ''
   failed_when: add_result.stderr != ''
 
@@ -31,7 +32,7 @@
     chdir: "{{ webroot }}"
   register: commit_result
   become: yes
-  become_user: "{{ run_as_user }}"
+  become_user: "{{ deploy_user }}"
   changed_when: commit_result.rc == 0
   failed_when: not(commit_result.rc == 0 or 'nothing to commit, working tree clean' in commit_result.stdout_lines)
 
@@ -41,7 +42,7 @@
     chdir: "{{ webroot }}"
   register: push_result
   become: yes
-  become_user: "{{ run_as_user }}"
+  become_user: "{{ deploy_user }}"
   when: git_repo_push_url is not search("https://")
   changed_when: push_result.rc == 0 and push_result.stderr != 'Everything up-to-date'
   failed_when: not(push_result.rc == 0)
