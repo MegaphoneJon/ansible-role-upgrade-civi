@@ -67,19 +67,15 @@
   register: _up_marker
   tags: always
 
+# Dev sites are group-writable (see site-permissions), so files a
+# developer created stay writable for the upgrade, which runs as PHP.
 - name: Ensure file owner/perms are correct
-  file:
-    path: "{{ webroot }}"
-    state: directory
-    mode: ug+rw
-    owner: "{{ run_as_user }}"
-    group: "{{ run_as_user }}"
-    recurse: yes
-  become: yes
+  ansible.builtin.include_role:
+    name: site-permissions
+    apply:
+      become: true
+      tags: upgrade-extensions, upgrade-civi-core, upgrade-civi-patches
   tags: upgrade-extensions, upgrade-civi-core, upgrade-civi-patches
-  # With a deploy user, site-permissions sets ownership; a recursive
-  # chown to run_as_user would hand the code back to PHP.
-  when: deploy_user == run_as_user
 
 - name: git pull
   git:
@@ -88,7 +84,7 @@
     version: "{{ git_main_branch }}"
     track_submodules: no
   become: yes
-  become_user: "{{ deploy_user }}"
+  become_user: "{{ run_as_user }}"
   when: git_repo_url is not none
   tags: upgrade-extensions, upgrade-civi-core, upgrade-civi-patches
 
@@ -97,7 +93,7 @@
   args:
     chdir: "{{ gitroot }}"
   become: yes
-  become_user: "{{ deploy_user }}"
+  become_user: "{{ run_as_user }}"
   when: upgrade_use_branch
   tags: upgrade-extensions, upgrade-civi-core, upgrade-civi-patches
 
@@ -107,7 +103,7 @@
     chdir: "{{ webroot }}"
   register: starting_commit
   become: yes
-  become_user: "{{ deploy_user }}"
+  become_user: "{{ run_as_user }}"
   changed_when: FALSE
   tags: upgrade-extensions
 
@@ -119,7 +115,7 @@
     path: "{{ civiroot }}"
     state: absent
   become: yes
-  become_user: "{{ deploy_user }}"
+  become_user: "{{ run_as_user }}"
   when: cms != 'Standalone' and cms != 'Drupal8' and version_xml.matches[0].version_no != civi_ver.content
   tags: upgrade-civi-core
 
@@ -128,7 +124,7 @@
     src: "/tmp/civicrm-{{ civi_ver.content }}-{{ cms|lower }}.tar.gz"
     dest: "{{ civiroot | dirname }}"
   become: yes
-  become_user: "{{ deploy_user }}"
+  become_user: "{{ run_as_user }}"
   when: (cms == 'Drupal' or cms == 'Backdrop') and version_xml.matches[0].version_no != civi_ver.content
   tags: upgrade-civi-core
 
@@ -137,7 +133,7 @@
     src: "/tmp/civicrm-{{ civi_ver.content }}-{{ cms|lower }}.zip"
     dest: "{{ civiroot | dirname | dirname }}"
   become: yes
-  become_user: "{{ deploy_user }}"
+  become_user: "{{ run_as_user }}"
   when: cms == 'WordPress' and version_xml.matches[0].version_no != civi_ver.content
   tags: upgrade-civi-core
 
@@ -156,7 +152,7 @@
       basedir: "{{ civiroot }}"
       strip: 1
     become: yes
-    become_user: "{{ deploy_user }}"
+    become_user: "{{ run_as_user }}"
 
   - name: PR 38270 - don't send receipt when they're disabled for PayPal
     patch:
@@ -165,7 +161,7 @@
       basedir: "{{ civiroot }}"
       strip: 1
     become: yes
-    become_user: "{{ deploy_user }}"
+    become_user: "{{ run_as_user }}"
 
   - name: PR 38532 - FormBuilder relationship update considers case_id
     patch:
@@ -174,7 +170,7 @@
       basedir: "{{ civiroot }}"
       strip: 1
     become: yes
-    become_user: "{{ deploy_user }}"
+    become_user: "{{ run_as_user }}"
 
   - name: PR 36575 - detect membership ID correctly on contribution recur cancel
     patch:
@@ -183,7 +179,7 @@
       basedir: "{{ civiroot }}"
       strip: 1
     become: yes
-    become_user: "{{ deploy_user }}"
+    become_user: "{{ run_as_user }}"
 
   - name: PR 36931 - SearchKit join event (in Civi 6.20)
     patch:
@@ -192,7 +188,7 @@
       basedir: "{{ civiroot }}"
       strip: 1
     become: yes
-    become_user: "{{ deploy_user }}"
+    become_user: "{{ run_as_user }}"
 
   - name: ext_repo_download setting
     patch:
@@ -201,7 +197,7 @@
       basedir: "{{ civiroot }}"
       strip: 1
     become: yes
-    become_user: "{{ deploy_user }}"
+    become_user: "{{ run_as_user }}"
   
   - name: Patch VERP for Delta
     patch:
@@ -211,7 +207,7 @@
       strip: 1
     become: yes
     when: canonical_primary_url == 'https://reg.delta.wisc.edu'
-    become_user: "{{ deploy_user }}"
+    become_user: "{{ run_as_user }}"
 
   - name: Allow token in title/alt text for contact image fields (Leonardo, Redmine#6168)
     patch:
@@ -221,7 +217,7 @@
       strip: 1
     become: yes
     when: cms == "Drupal"
-    become_user: "{{ deploy_user }}"
+    become_user: "{{ run_as_user }}"
   when: cms != "Drupal8" and cms != "Standalone"
   tags: upgrade-civi-core, upgrade-civi-patches
 
@@ -241,7 +237,7 @@
     template:
       src: composer.json.j2
       dest: "{{ gitroot }}/composer.json"
-    become_user: "{{ deploy_user }}"
+    become_user: "{{ run_as_user }}"
 
   - name: Set Composer packages (D8+)
     set_fact:
@@ -261,7 +257,7 @@
       working_dir: "{{ gitroot }}"
     when: civicrm == 'Yes' # and installed_version != civi_ver.content
     become: yes
-    become_user: "{{ deploy_user }}"
+    become_user: "{{ run_as_user }}"
   when: cms == "Drupal8" or cms == 'Standalone'
   tags: upgrade-civi-core, upgrade-civi-patches
 
@@ -271,18 +267,19 @@
     chdir: "{{ civiroot }}"
   register: add_result
   become: yes
-  become_user: "{{ deploy_user }}"
+  become_user: "{{ run_as_user }}"
   changed_when: add_result.stdout != ''
   failed_when: add_result.stderr != ''
   tags: upgrade-civi-core, upgrade-civi-patches
 
 - name: git commit Civi + patches
   command: "git commit -m 'CiviCRM {{ civi_ver.content }} with my patches on top'"
+  environment: "{{ upgrade_git_env }}"
   args:
     chdir: "{{ civiroot }}"
   register: commit_result
   become: yes
-  become_user: "{{ deploy_user }}"
+  become_user: "{{ run_as_user }}"
   changed_when: commit_result.rc == 0
   failed_when: not(commit_result.rc == 0 or 'nothing to commit, working tree clean' in commit_result.stdout_lines)
   tags: upgrade-civi-core, upgrade-civi-patches
@@ -293,7 +290,7 @@
     chdir: "{{ webroot }}"
   register: push_result
   become: yes
-  become_user: "{{ deploy_user }}"
+  become_user: "{{ run_as_user }}"
   when: git_repo_push_url is not search("https://")
   changed_when: push_result.rc == 0 and push_result.stderr != 'Everything up-to-date'
   failed_when: not(push_result.rc == 0)
@@ -332,7 +329,7 @@
     chdir: "{{ webroot }}"
   register: ending_commit
   become: yes
-  become_user: "{{ deploy_user }}"
+  become_user: "{{ run_as_user }}"
   changed_when: FALSE
   tags: upgrade-extensions
 
@@ -349,7 +346,7 @@
     chdir: "{{ webroot }}"
   register: changelog
   become: yes
-  become_user: "{{ deploy_user }}"
+  become_user: "{{ run_as_user }}"
   changed_when: FALSE
   when: starting_commit.stdout is defined
   tags: upgrade-extensions
