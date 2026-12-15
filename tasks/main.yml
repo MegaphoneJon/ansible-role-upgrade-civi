@@ -69,9 +69,12 @@
 
 # Dev sites are group-writable (see site-permissions), so files a
 # developer created stay writable for the upgrade, which runs as PHP.
+# Only fixes what slipped through; a full site-permissions run is far
+# heavier, and dev sites share a server.
 - name: Ensure file owner/perms are correct
   ansible.builtin.include_role:
     name: site-permissions
+    tasks_from: dev-group-write.yml
     apply:
       become: true
       tags: upgrade-extensions, upgrade-civi-core, upgrade-civi-patches
